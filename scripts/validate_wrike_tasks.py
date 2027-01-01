@@ -107,16 +107,18 @@ def fetch_wrike_tasks():
 
 def extract_field(description, field_name):
 
+    if not isinstance(description, str) or not description:
+        return ""
+
     pattern = (
-        rf"(?m)^\*\*{re.escape(field_name)}:\*\*[ \t]*(.*)$"
+        rf"(?m)^\s*(?:\*\*)?"
+        rf"{re.escape(field_name)}:"
+        rf"(?:\*\*)?[ \t]*(.*)$"
     )
 
-    match = re.search(pattern, description or "")
+    match = re.search(pattern, description)
 
-    if match:
-        return match.group(1).strip()
-
-    return ""
+    return match.group(1).strip() if match else ""
 
 
 def extract_procurement_data(task):

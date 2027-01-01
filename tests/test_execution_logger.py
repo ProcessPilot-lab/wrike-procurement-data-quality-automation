@@ -3,10 +3,11 @@ import csv
 import sys
 from pathlib import Path
 
+# Make the scripts folder available for importing
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from scripts import execution_logger
+import execution_logger
 
 
 def test_execution_log_creates_file(tmp_path, monkeypatch):
@@ -56,4 +57,5 @@ def test_execution_log_records_failed_status(tmp_path, monkeypatch):
     with log_file.open("r", newline="", encoding="utf-8") as file:
         rows = list(csv.DictReader(file))
 
+    assert len(rows) == 1
     assert rows[0]["status"] == "FAILED"

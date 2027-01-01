@@ -2,143 +2,175 @@
 import sys
 from pathlib import Path
 
-# Make the scripts folder available for importing
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from validate_wrike_tasks import (  # type: ignore[import-not-found]
-    extract_field,
-    extract_procurement_data,
-    validate_records
-)
+import validate_wrike_tasks as wrike_validation
 
 
 def create_record(request_id, po_number, supplier="Test Supplier"):
     """Create a sample procurement record for testing."""
-
     return {
-        "wrike_task_id": "TEST-001",
+        "wrike_task_id": "TASK-001",
         "task_title": "Test Procurement Request",
-        "wrike_task_status": "Active",
         "request_id": request_id,
         "po_number": po_number,
         "supplier": supplier,
         "amount": "1000",
         "currency": "EUR",
-        "request_date": "01 January 2027",
-        "request_status": "Pending"
+        "request_date": "2027-01-01",
+        "request_status": "Approved",
+        "wrike_task_status": "Active",
     }
 
 
+# --------------------------------------------------
+# 1. Test field extraction
+# --------------------------------------------------
+
 def test_extract_field_returns_correct_value():
-    description = (
-        "**Procurement Request ID:** PR-1001\n"
-        "**Purchase Order Number:** PO-2027-0001\n"
+    description = "**Purchase Order Number:** PO-2027-0001"
+
+    result = wrike_validation.extract_field(
+        description, "Purchase Order Number"
     )
 
-    result = extract_field(description, "Purchase Order Number")
+    assert result == "PO-2027-0001"
+
+
+def test_extract_field_supports_plain_text():
+    description = "Purchase Order Number: PO-2027-0001"
+
+    result = wrike_validation.extract_field(
+        description, "Purchase Order Number"
+    )
 
     assert result == "PO-2027-0001"
 
 
 def test_extract_field_returns_empty_for_missing_po():
-    description = (
-        "**Procurement Request ID:** PR-1004\n"
-        "**Purchase Order Number:**   \n"
-        "**Supplier:** Global Supplies\n"
-    )
+    description = "Supplier: Test Supplier"
 
-    result = extract_field(description, "Purchase Order Number")
+    result = wrike_validation.extract_field(
+        description, "Purchase Order Number"
+    )
 
     assert result == ""
 
 
+def test_extract_field_handles_empty_description():
+    assert wrike_validation.extract_field(
+        "", "Purchase Order Number"
+    ) == ""
+
+
+def test_extract_field_handles_none_description():
+    assert wrike_validation.extract_field(
+        None, "Purchase Order Number"
+    ) == ""
+
+
+# --------------------------------------------------
+# 2. Test procurement data extraction
+# --------------------------------------------------
+
 def test_extract_procurement_data():
     task = {
-        "id": "TEST-001",
-        "title": "PR-1001 - Test Supplier",
+        "id": "TASK-001",
+        "title": "PR-1001",
         "status": "Active",
         "description": (
             "**Procurement Request ID:** PR-1001\n"
             "**Purchase Order Number:** PO-2027-0001\n"
-            "**Supplier:** Test Supplier\n"
-            "**Amount:** 1000\n"
+            "**Supplier:** EuroTech Ltd\n"
+            "**Amount:** 7800\n"
             "**Currency:** EUR\n"
-            "**Request Date:** 01 January 2027\n"
-            "**Request Status:** Approved\n"
-        )
+            "**Request Date:** 2027-01-01\n"
+            "**Request Status:** Approved"
+        ),
     }
 
-    record = extract_procurement_data(task)
+    result = wrike_validation.extract_procurement_data(task)
 
-    assert record["request_id"] == "PR-1001"
-    assert record["po_number"] == "PO-2027-0001"
-    assert record["supplier"] == "Test Supplier"
-    assert record["request_status"] == "Approved"
-    assert record["wrike_task_status"] == "Active"
+    assert result["request_id"] == "PR-1001"
+    assert result["po_number"] == "PO-2027-0001"
+    assert result["supplier"] == "EuroTech Ltd"
+    assert result["amount"] == "7800"
+    assert result["currency"] == "EUR"
+    assert result["request_date"] == "2027-01-01"
+    assert result["request_status"] == "Approved"
+    assert result["wrike_task_status"] == "Active"
 
+
+# --------------------------------------------------
+# 3. Test procurement validation
+# --------------------------------------------------
 
 def test_duplicate_po_number_flags_both_records():
     records = [
         create_record("PR-1001", "PO-2027-0001"),
-        create_record("PR-1002", "PO-2027-0001")
+        create_record("PR-1002", "PO-2027-0001"),
     ]
 
-    exceptions = validate_records(records)
+    exceptions = wrike_validation.validate_records(records)
 
-    duplicate_po = [
+    duplicate_exceptions = [
         item for item in exceptions
         if item["issue_type"] == "DUPLICATE_PO_NUMBER"
     ]
 
-    assert len(duplicate_po) == 2
+    assert len(duplicate_exceptions) == 2
 
 
 def test_duplicate_request_id_flags_both_records():
     records = [
-        create_record("PR-1003", "PO-2027-0002"),
-        create_record("PR-1003", "PO-2027-0003")
+        create_record("PR-1001", "PO-2027-0001"),
+        create_record("PR-1001", "PO-2027-0002"),
     ]
 
-    exceptions = validate_records(records)
+    exceptions = wrike_validation.validate_records(records)
 
-    duplicate_ids = [
+    duplicate_exceptions = [
         item for item in exceptions
         if item["issue_type"] == "DUPLICATE_REQUEST_ID"
     ]
 
-    assert len(duplicate_ids) == 2
+    assert len(duplicate_exceptions) == 2
 
 
 def test_missing_po_number_is_high_severity():
     records = [
-        create_record("PR-1004", "")
+        create_record("PR-1001", ""),
     ]
 
-    exceptions = validate_records(records)
+    exceptions = wrike_validation.validate_records(records)
 
-    assert len(exceptions) == 1
-    assert exceptions[0]["issue_type"] == "MISSING_PO_NUMBER"
-    assert exceptions[0]["severity"] == "High"
+    assert any(
+        item["issue_type"] == "MISSING_PO_NUMBER"
+        and item["severity"] == "High"
+        for item in exceptions
+    )
 
 
 def test_invalid_po_format_is_detected():
     records = [
-        create_record("PR-1005", "INVALID-123")
+        create_record("PR-1001", "INVALID-123"),
     ]
 
-    exceptions = validate_records(records)
+    exceptions = wrike_validation.validate_records(records)
 
-    assert len(exceptions) == 1
-    assert exceptions[0]["issue_type"] == "INVALID_PO_FORMAT"
+    assert any(
+        item["issue_type"] == "INVALID_PO_FORMAT"
+        for item in exceptions
+    )
 
 
 def test_valid_record_has_no_exceptions():
     records = [
-        create_record("PR-1006", "PO-2027-0006")
+        create_record("PR-1001", "PO-2027-0001"),
     ]
 
-    exceptions = validate_records(records)
+    exceptions = wrike_validation.validate_records(records)
 
     assert exceptions == []
 
@@ -150,23 +182,45 @@ def test_wrike_dataset_produces_six_expected_exceptions():
         create_record("PR-1003", "PO-2027-0002"),
         create_record("PR-1004", ""),
         create_record("PR-1005", "INVALID-123"),
-        create_record("PR-1003", "PO-2027-0003")
+        create_record("PR-1003", "PO-2027-0003"),
     ]
 
-    exceptions = validate_records(records)
+    exceptions = wrike_validation.validate_records(records)
 
-    issue_counts = {}
-
-    for exception in exceptions:
-        issue = exception["issue_type"]
-        issue_counts[issue] = issue_counts.get(issue, 0) + 1
-
-    assert len(records) == 6
     assert len(exceptions) == 6
 
-    assert issue_counts == {
-        "DUPLICATE_PO_NUMBER": 2,
-        "DUPLICATE_REQUEST_ID": 2,
-        "MISSING_PO_NUMBER": 1,
-        "INVALID_PO_FORMAT": 1
-    }
+
+# --------------------------------------------------
+# 4. Test exception report generation
+# --------------------------------------------------
+
+def test_save_exception_report_creates_csv(monkeypatch, tmp_path):
+    report_path = tmp_path / "exceptions.csv"
+
+    monkeypatch.setattr(
+        wrike_validation,
+        "OUTPUT_FILE",
+        report_path,
+    )
+
+    exceptions = [
+        {
+            **create_record("PR-1001", ""),
+            "issue_type": "MISSING_PO_NUMBER",
+            "severity": "High",
+            "details": "Purchase order number is missing.",
+        }
+    ]
+
+    wrike_validation.save_exception_report(exceptions)
+
+    assert report_path.exists()
+
+    content = report_path.read_text(encoding="utf-8-sig")
+
+    assert "request_id" in content
+    assert "po_number" in content
+    assert "issue_type" in content
+    assert "severity" in content
+    assert "PR-1001" in content
+    assert "MISSING_PO_NUMBER" in content

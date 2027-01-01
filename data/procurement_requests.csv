@@ -1,0 +1,10 @@
+request_id,po_number,supplier,amount,currency,request_date,status
+PR-1001,PO-2027-001,EuroTech Ltd,7800,EUR,2027-01-01,Approved
+PR-1002,PO-2027-001,EuroTech Ltd,3200,EUR,2027-01-01,Pending
+PR-1003,PO-2027-002,DataSoft Europe,4200,EUR,2027-01-01,Approved
+PR-1004,PO-2027-003,OfficePro Europe,650,EUR,2027-01-01,Pending
+PR-1005,,Global Supplies,1500,EUR,2027-01-01,Pending
+PR-1006,INVALID-123,Tech Solutions,2200,EUR,2027-01-01,Approved
+PR-1007,PO-2027-004,EuroTech Ltd,900,EUR,2027-01-01,Approved
+PR-1007,PO-2027-005,DataSoft Europe,1100,EUR,2027-01-01,Pending
+PR-1008,PO-2027-006,EuroTech Ltd,500,EUR,2027-01-01,Approved

@@ -1,0 +1,7 @@
+request_id,po_number,issue_type,severity,source_row,details
+PR-1005,,MISSING_PO_NUMBER,High,6,Purchase order number is missing.
+PR-1006,INVALID-123,INVALID_PO_FORMAT,Medium,7,PO number does not match expected format PO-YYYY-NNN.
+PR-1001,PO-2027-001,DUPLICATE_PO_NUMBER,High,2,PO number PO-2027-001 appears 2 times.
+PR-1002,PO-2027-001,DUPLICATE_PO_NUMBER,High,3,PO number PO-2027-001 appears 2 times.
+PR-1007,PO-2027-004,DUPLICATE_REQUEST_ID,High,8,Request ID PR-1007 appears 2 times.
+PR-1007,PO-2027-005,DUPLICATE_REQUEST_ID,High,9,Request ID PR-1007 appears 2 times.

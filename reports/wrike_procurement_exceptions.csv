@@ -1,0 +1,7 @@
+﻿wrike_task_id,task_title,request_id,po_number,supplier,amount,currency,request_date,request_status,wrike_task_status,issue_type,severity,details
+MAAAAAEUQHpv,PR-1001 – EuroTech Ltd – Procurement Request,PR-1001,PO-2027-0001,EuroTech Ltd,"7,800",EUR,01 January 2027,Approved,Active,DUPLICATE_PO_NUMBER,High,PO number PO-2027-0001 appears 2 times.
+MAAAAAEUQHpy,PR-1002 – EuroTech Ltd – Procurement Request,PR-1002,PO-2027-0001,EuroTech Ltd,"3,200",EUR,01 January 2027,Pending,Active,DUPLICATE_PO_NUMBER,High,PO number PO-2027-0001 appears 2 times.
+MAAAAAEUQHpz,PR-1003 – DataSoft Europe – Procurement Request,PR-1003,PO-2027-0002,DataSoft Europe,"4,200",EUR,01 January 2027,Approved,Active,DUPLICATE_REQUEST_ID,High,Request ID PR-1003 appears 2 times.
+MAAAAAEUQHp0,PR-1004 – Global Supplies – Procurement Request,PR-1004,,Global Supplies,"1,500",EUR,01 January 2027,Pending,Active,MISSING_PO_NUMBER,High,Purchase order number is missing.
+MAAAAAEUQHp1,PR-1005 – Tech Solutions – Procurement Request,PR-1005,INVALID-123,Tech Solutions,"2,200",EUR,01 January 2027,Approved,Active,INVALID_PO_FORMAT,Medium,PO number must follow PO-YYYY-NNNN format.
+MAAAAAEUQHp2,PR-1003 – OfficePro Europe – Procurement Request,PR-1003,PO-2027-0003,OfficePro Europe,650,EUR,01 January 2027,Pending,Active,DUPLICATE_REQUEST_ID,High,Request ID PR-1003 appears 2 times.

@@ -2,31 +2,27 @@
 import os
 import re
 import csv
-import sys
 from pathlib import Path
 from collections import Counter
 
-import requests
 from dotenv import load_dotenv
+
 from execution_logger import log_execution
+from wrike_client import fetch_tasks
+
 
 # --------------------------------------------------
 # 1. Load configuration
 # --------------------------------------------------
 
 ROOT = Path(__file__).resolve().parent.parent
+
 load_dotenv(ROOT / ".env")
 
-ACCESS_TOKEN = os.getenv("WRIKE_ACCESS_TOKEN")
-API_HOST = os.getenv("WRIKE_API_HOST")
 FOLDER_ID = os.getenv("FOLDER_ID")
 
 OUTPUT_FILE = ROOT / "reports" / "wrike_procurement_exceptions.csv"
 
-if not all([ACCESS_TOKEN, API_HOST, FOLDER_ID]):
-    sys.exit("ERROR: Missing Wrike configuration in .env")
-
-# Expected format: PO-2027-0001
 PO_PATTERN = re.compile(r"^PO-\d{4}-\d{4}$")
 
 
@@ -36,73 +32,16 @@ PO_PATTERN = re.compile(r"^PO-\d{4}-\d{4}$")
 
 def fetch_wrike_tasks():
 
-    url = f"https://{API_HOST}/api/v4/folders/{FOLDER_ID}/tasks"
+    if not FOLDER_ID:
+        raise ValueError(
+            "Missing FOLDER_ID in the project .env file."
+        )
 
-    headers = {
-        "Authorization": f"Bearer {ACCESS_TOKEN}",
-        "Accept": "application/json"
-    }
-
-    params = {
-        "fields": '["description"]',
-        "descriptionFormat": "Markdown",
-        "pageSize": 1000
-    }
-
-    all_tasks = []
-    next_page_token = None
-
-    try:
-        with requests.Session() as session:
-
-            while True:
-
-                if next_page_token:
-                    params["nextPageToken"] = next_page_token
-                else:
-                    params.pop("nextPageToken", None)
-
-                response = session.get(
-                    url,
-                    headers=headers,
-                    params=params,
-                    timeout=30
-                )
-
-                print("Wrike API HTTP status:", response.status_code)
-
-                if response.status_code != 200:
-                    raise RuntimeError(
-                        f"Wrike API error: {response.text}"
-                    )
-
-                result = response.json()
-
-                if not isinstance(result, dict):
-                    raise RuntimeError("Unexpected Wrike response.")
-
-                tasks = result.get("data")
-
-                if not isinstance(tasks, list):
-                    raise RuntimeError("Invalid task data returned by Wrike.")
-
-                all_tasks.extend(tasks)
-
-                next_page_token = result.get("nextPageToken")
-
-                if not next_page_token:
-                    break
-
-    except requests.RequestException as error:
-        raise RuntimeError(
-            f"Wrike connection failed: {error}"
-        ) from error
-
-    return all_tasks
+    return fetch_tasks(FOLDER_ID)
 
 
 # --------------------------------------------------
-# 3. Extract procurement fields
+# 3. Extract fields from task descriptions
 # --------------------------------------------------
 
 def extract_field(description, field_name):
@@ -121,6 +60,10 @@ def extract_field(description, field_name):
     return match.group(1).strip() if match else ""
 
 
+# --------------------------------------------------
+# 4. Extract procurement data
+# --------------------------------------------------
+
 def extract_procurement_data(task):
 
     description = task.get("description", "")
@@ -129,32 +72,46 @@ def extract_procurement_data(task):
         "wrike_task_id": task.get("id", ""),
         "task_title": task.get("title", ""),
         "wrike_task_status": task.get("status", ""),
+
         "request_id": extract_field(
-            description, "Procurement Request ID"
+            description,
+            "Procurement Request ID"
         ),
+
         "po_number": extract_field(
-            description, "Purchase Order Number"
+            description,
+            "Purchase Order Number"
         ),
+
         "supplier": extract_field(
-            description, "Supplier"
+            description,
+            "Supplier"
         ),
+
         "amount": extract_field(
-            description, "Amount"
+            description,
+            "Amount"
         ),
+
         "currency": extract_field(
-            description, "Currency"
+            description,
+            "Currency"
         ),
+
         "request_date": extract_field(
-            description, "Request Date"
+            description,
+            "Request Date"
         ),
+
         "request_status": extract_field(
-            description, "Request Status"
+            description,
+            "Request Status"
         )
     }
 
 
 # --------------------------------------------------
-# 4. Validate procurement records
+# 5. Validate procurement records
 # --------------------------------------------------
 
 def validate_records(records):
@@ -178,59 +135,73 @@ def validate_records(records):
         request_id = record["request_id"]
         po_number = record["po_number"]
 
+        # Missing procurement request ID
         if not request_id:
+
             exceptions.append({
                 **record,
                 "issue_type": "MISSING_REQUEST_ID",
                 "severity": "High",
-                "details": "Procurement request ID is missing."
+                "details": "Procurement Request ID is missing."
             })
 
+        # Duplicate procurement request ID
         elif request_counts[request_id] > 1:
+
             exceptions.append({
                 **record,
                 "issue_type": "DUPLICATE_REQUEST_ID",
                 "severity": "High",
                 "details": (
-                    f"Request ID {request_id} appears "
-                    f"{request_counts[request_id]} times."
+                    f"Procurement Request ID {request_id} "
+                    "appears more than once."
                 )
             })
 
+        # Missing purchase order number
         if not po_number:
+
             exceptions.append({
                 **record,
                 "issue_type": "MISSING_PO_NUMBER",
                 "severity": "High",
-                "details": "Purchase order number is missing."
+                "details": "Purchase Order Number is missing."
             })
 
-        elif not PO_PATTERN.fullmatch(po_number):
-            exceptions.append({
-                **record,
-                "issue_type": "INVALID_PO_FORMAT",
-                "severity": "Medium",
-                "details": (
-                    "PO number must follow PO-YYYY-NNNN format."
-                )
-            })
+        else:
 
-        if po_number and po_counts[po_number] > 1:
-            exceptions.append({
-                **record,
-                "issue_type": "DUPLICATE_PO_NUMBER",
-                "severity": "High",
-                "details": (
-                    f"PO number {po_number} appears "
-                    f"{po_counts[po_number]} times."
-                )
-            })
+            # Invalid purchase order format
+            if not PO_PATTERN.fullmatch(po_number):
+
+                exceptions.append({
+                    **record,
+                    "issue_type": "INVALID_PO_FORMAT",
+                    "severity": "Medium",
+                    "details": (
+                        f"Purchase Order Number {po_number} "
+                        "does not match the expected format "
+                        "PO-YYYY-NNNN."
+                    )
+                })
+
+            # Duplicate purchase order number
+            if po_counts[po_number] > 1:
+
+                exceptions.append({
+                    **record,
+                    "issue_type": "DUPLICATE_PO_NUMBER",
+                    "severity": "High",
+                    "details": (
+                        f"Purchase Order Number {po_number} "
+                        "appears more than once."
+                    )
+                })
 
     return exceptions
 
 
 # --------------------------------------------------
-# 5. Generate exception report
+# 6. Save procurement exception report
 # --------------------------------------------------
 
 def save_exception_report(exceptions):
@@ -256,8 +227,9 @@ def save_exception_report(exceptions):
         "details"
     ]
 
-    with OUTPUT_FILE.open(
-        "w",
+    with open(
+        OUTPUT_FILE,
+        mode="w",
         newline="",
         encoding="utf-8-sig"
     ) as file:
@@ -272,73 +244,85 @@ def save_exception_report(exceptions):
 
 
 # --------------------------------------------------
-# 6. Run validation and record execution
+# 7. Execute procurement validation
 # --------------------------------------------------
 
 def main():
 
-    records_checked = 0
-
-    print("\nWRIKE PROCUREMENT DATA VALIDATION")
-    print("=================================")
-
     try:
 
+        print("\nStarting Wrike procurement validation...")
+
+        # Retrieve tasks through the reusable client
         tasks = fetch_wrike_tasks()
 
+        print("Total Wrike tasks retrieved:", len(tasks))
+
+        # Extract procurement information
         records = [
             extract_procurement_data(task)
             for task in tasks
         ]
 
-        records_checked = len(records)
-
+        # Validate procurement records
         exceptions = validate_records(records)
 
-        print("\nVALIDATION SUMMARY")
-        print("------------------")
-        print("Total Wrike tasks analysed:", len(records))
-        print("Total exceptions identified:", len(exceptions))
+        print("\nPROCUREMENT VALIDATION SUMMARY")
+        print("==============================")
 
-        print("\nEXCEPTION BREAKDOWN")
-        print("-------------------")
+        print("Records checked:", len(records))
+        print("Exceptions found:", len(exceptions))
 
-        issue_counts = Counter(
-            exception["issue_type"]
-            for exception in exceptions
-        )
+        if exceptions:
 
-        for issue, count in sorted(issue_counts.items()):
-            print(f"{issue}: {count}")
+            issue_counts = Counter(
+                exception["issue_type"]
+                for exception in exceptions
+            )
 
+            print("\nException breakdown:")
+
+            for issue_type, count in issue_counts.items():
+
+                print(f"{issue_type}: {count}")
+
+        else:
+
+            print("\nNo procurement exceptions found.")
+
+        # Save exception report
         save_exception_report(exceptions)
-
-        log_execution(
-            records_checked=records_checked,
-            exceptions_found=len(exceptions),
-            status="SUCCESS"
-        )
 
         print("\nException report saved to:")
         print(OUTPUT_FILE)
 
-        print("\nExecution log updated.")
-        print("\nValidation completed.")
+        # Log successful execution
+        log_execution(
+            records_checked=len(records),
+            exceptions_found=len(exceptions),
+            status="SUCCESS"
+        )
+
+        print("\nValidation completed successfully.")
 
     except Exception as error:
 
-        try:
-            log_execution(
-                records_checked=records_checked,
-                exceptions_found=0,
-                status="FAILED"
-            )
-        except Exception as logging_error:
-            print("Execution logging also failed:", logging_error)
+        # Log failed execution
+        log_execution(
+            records_checked=0,
+            exceptions_found=0,
+            status="FAILED"
+        )
 
-        print("\nVALIDATION FAILED:", error)
+        print("\nProcurement validation failed:")
+        print(error)
+
         raise
 
+
+# --------------------------------------------------
+# 8. Run script
+# --------------------------------------------------
 
 if __name__ == "__main__":
     main()

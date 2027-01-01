@@ -1,43 +1,114 @@
 
 import os
+import secrets
+import hashlib
 from pathlib import Path
 from getpass import getpass
+from urllib.parse import urlparse, parse_qs
 
 import requests
 from dotenv import load_dotenv, set_key
 
+
+# --------------------------------------------------
+# 1. Load configuration
+# --------------------------------------------------
+
 ROOT = Path(__file__).resolve().parent.parent
+
 ENV_FILE = ROOT / ".env"
 STATE_FILE = ROOT / ".wrike_oauth_state"
 
 load_dotenv(ENV_FILE)
 
-client_id = os.getenv("HrKFkTuQ_eu")
-client_secret = os.getenv("")
-redirect_uri = os.getenv("http://localhost")
+client_id = os.getenv("WRIKE_CLIENT_ID")
+client_secret = os.getenv("WRIKE_CLIENT_SECRET")
+redirect_uri = os.getenv("WRIKE_REDIRECT_URI")
+
+
+# --------------------------------------------------
+# 2. Validate configuration
+# --------------------------------------------------
 
 if not all([client_id, client_secret, redirect_uri]):
     raise ValueError("Missing Wrike credentials in .env")
 
 if not STATE_FILE.exists():
-    raise FileNotFoundError("OAuth state file is missing. Run wrike_auth.py again.")
+    raise FileNotFoundError(
+        "OAuth state file is missing. Run wrike_auth.py again."
+    )
 
-expected_state = STATE_FILE.read_text(encoding="utf-8").strip()
+expected_state = STATE_FILE.read_text(
+    encoding="utf-8"
+).strip()
 
-from urllib.parse import urlparse, parse_qs
+expected_fingerprint = hashlib.sha256(
+    expected_state.encode("utf-8")
+).hexdigest()[:12]
 
-callback_url = getpass("http://localhost/?code=kaWQmT2WQRnSGTe8DFOhXNfWr2Ce7quf826gRtuMC0ARfOtpX6NJhi0EeEWKOGPQ_eu-R&state=dXEQ6c1GWCVb92cb7mMR5WnWt8QgN7dL ").strip()
+print("Saved state fingerprint:", expected_fingerprint)
+
+
+# --------------------------------------------------
+# 3. Capture callback URL
+# --------------------------------------------------
+
+callback_url = getpass(
+    "Paste the complete callback URL: "
+).strip()
+
+
+# --------------------------------------------------
+# 4. Extract authorization details
+# --------------------------------------------------
 
 parsed_url = urlparse(callback_url)
 query = parse_qs(parsed_url.query)
 
 code = query.get("code", [""])[0]
 returned_state = query.get("state", [""])[0]
-if not code or not returned_state:
-    raise ValueError("Authorization code or state is empty.")
 
-if returned_state != expected_state:
-    raise ValueError("Security state mismatch. Authorization cancelled.")
+if not code or not returned_state:
+    raise ValueError(
+        "Authorization code or state is empty."
+    )
+
+returned_fingerprint = hashlib.sha256(
+    returned_state.encode("utf-8")
+).hexdigest()[:12]
+
+print("Callback state fingerprint:", returned_fingerprint)
+
+
+# --------------------------------------------------
+# 5. Validate OAuth security state
+# --------------------------------------------------
+
+state_matches = secrets.compare_digest(
+    returned_state,
+    expected_state
+)
+
+print("\nOAUTH DIAGNOSTICS")
+print("=================")
+
+print("Authorization code received:", bool(code))
+print("Callback state received:", bool(returned_state))
+print("Saved state file exists:", STATE_FILE.exists())
+print("Saved state is not empty:", bool(expected_state))
+print("Security state matches:", state_matches)
+
+if not state_matches:
+    raise ValueError(
+        "Security state mismatch. Authorization cancelled."
+    )
+
+
+# --------------------------------------------------
+# 6. Exchange authorization code for tokens
+# --------------------------------------------------
+
+print("\nExchanging authorization code with Wrike...")
 
 response = requests.post(
     "https://login.wrike.com/oauth2/token",
@@ -48,7 +119,7 @@ response = requests.post(
         "code": code,
         "redirect_uri": redirect_uri,
     },
-    timeout=30,
+    timeout=30
 )
 
 if response.status_code != 200:
@@ -56,21 +127,60 @@ if response.status_code != 200:
     raise RuntimeError(
         f"Wrike token exchange failed: HTTP {response.status_code}"
     )
-    
+
+
+# --------------------------------------------------
+# 7. Validate token response
+# --------------------------------------------------
 
 tokens = response.json()
 
-if not tokens.get("access_token") or not tokens.get("refresh_token"):
-    raise RuntimeError("Wrike did not return the expected tokens.")
+if not tokens.get("access_token"):
+    raise RuntimeError("Wrike did not return an access token.")
 
-set_key(str(ENV_FILE), "WRIKE_ACCESS_TOKEN", tokens["access_token"])
-set_key(str(ENV_FILE), "WRIKE_REFRESH_TOKEN", tokens["refresh_token"])
-set_key(str(ENV_FILE), "WRIKE_API_HOST", tokens.get("host", ""))
+if not tokens.get("refresh_token"):
+    raise RuntimeError("Wrike did not return a refresh token.")
+
+if not tokens.get("host"):
+    raise RuntimeError("Wrike did not return an API host.")
+
+
+# --------------------------------------------------
+# 8. Save tokens locally
+# --------------------------------------------------
+
+set_key(
+    str(ENV_FILE),
+    "WRIKE_ACCESS_TOKEN",
+    tokens["access_token"]
+)
+
+set_key(
+    str(ENV_FILE),
+    "WRIKE_REFRESH_TOKEN",
+    tokens["refresh_token"]
+)
+
+set_key(
+    str(ENV_FILE),
+    "WRIKE_API_HOST",
+    tokens["host"]
+)
+
+
+# --------------------------------------------------
+# 9. Remove temporary OAuth state
+# --------------------------------------------------
 
 STATE_FILE.unlink(missing_ok=True)
+
+
+# --------------------------------------------------
+# 10. Display result
+# --------------------------------------------------
 
 print("\nWrike authorization successful!")
 print("Access token saved locally.")
 print("Refresh token saved locally.")
-print("API host:", tokens.get("host", "Not returned"))
+print("API host:", tokens["host"])
 print("Token values have not been displayed.")

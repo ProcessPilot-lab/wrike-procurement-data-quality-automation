@@ -61,7 +61,7 @@ def fetch_tasks(folder_id):
     }
 
     params = {
-        "fields": '["description"]',
+        "fields": '["description", "customFields"]',
         "descriptionFormat": "Markdown",
         "pageSize": 1000
     }

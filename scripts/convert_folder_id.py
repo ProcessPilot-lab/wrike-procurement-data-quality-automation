@@ -11,7 +11,7 @@ load_dotenv(ROOT / ".env")
 ACCESS_TOKEN = os.getenv("WRIKE_ACCESS_TOKEN")
 API_HOST = os.getenv("WRIKE_API_HOST")
 
-LEGACY_FOLDER_ID = "4634737262"
+LEGACY_FOLDER_ID = "4634743567"
 
 # Validate configuration
 if not ACCESS_TOKEN or not API_HOST:

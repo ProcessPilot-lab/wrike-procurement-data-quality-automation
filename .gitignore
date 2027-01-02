@@ -5,3 +5,4 @@ __pycache__/
 .pytest_cache/
 .vscode/
 .wrike_oauth_state
+.wrike_write_oauth_state

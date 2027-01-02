@@ -4,7 +4,9 @@ import os
 from pathlib import Path
 
 import requests
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
+
+from scripts.wrike_refresh_write_token import refresh_write_token
 
 
 # --------------------------------------------------
@@ -12,10 +14,10 @@ from dotenv import load_dotenv
 # --------------------------------------------------
 
 ROOT = Path(__file__).resolve().parent.parent
+ENV_FILE = ROOT / ".env"
 
-load_dotenv(ROOT / ".env")
+load_dotenv(ENV_FILE)
 
-ACCESS_TOKEN = os.getenv("WRIKE_WRITE_ACCESS_TOKEN")
 API_HOST = os.getenv("WRIKE_API_HOST")
 
 # These fields belong to the human investigation process.
@@ -29,12 +31,28 @@ PROTECTED_FIELD_IDS = {
 # 2. Configuration validation
 # --------------------------------------------------
 
+def get_access_token():
+
+    config = dotenv_values(ENV_FILE)
+    access_token = config.get("WRIKE_WRITE_ACCESS_TOKEN")
+
+    if not access_token:
+        raise ValueError(
+            "Missing Wrike configuration: "
+            "WRIKE_WRITE_ACCESS_TOKEN"
+        )
+
+    return access_token
+
+
 def validate_configuration():
 
     missing = []
 
-    if not ACCESS_TOKEN:
-     missing.append("WRIKE_WRITE_ACCESS_TOKEN")
+    config = dotenv_values(ENV_FILE)
+
+    if not config.get("WRIKE_WRITE_ACCESS_TOKEN"):
+        missing.append("WRIKE_WRITE_ACCESS_TOKEN")
 
     if not API_HOST:
         missing.append("WRIKE_API_HOST")
@@ -79,10 +97,8 @@ def validate_custom_fields(custom_fields):
 
 def get_headers():
 
-    validate_configuration()
-
     return {
-        "Authorization": f"Bearer {ACCESS_TOKEN}",
+        "Authorization": f"Bearer {get_access_token()}",
         "Accept": "application/json",
     }
 
@@ -93,7 +109,12 @@ def handle_response(response):
 
     response.raise_for_status()
 
-    result = response.json()
+    try:
+        result = response.json()
+    except ValueError:
+        raise RuntimeError(
+            "Wrike returned invalid JSON."
+        ) from None
 
     if not isinstance(result, dict):
         raise RuntimeError(
@@ -108,6 +129,54 @@ def handle_response(response):
         )
 
     return data[0]
+
+
+def send_write_request(request_func, url, payload, operation):
+
+    validate_configuration()
+
+    try:
+
+        response = request_func(
+            url,
+            headers=get_headers(),
+            params=payload,
+            timeout=30,
+        )
+
+        # Refresh only when Wrike explicitly rejects authentication.
+        if response.status_code == 401:
+
+            print(
+                "Wrike returned HTTP 401. "
+                "Refreshing write credentials."
+            )
+
+            try:
+                refresh_write_token()
+
+            except (ValueError, RuntimeError, requests.RequestException):
+                raise RuntimeError(
+                    "Wrike write-token refresh failed. "
+                    "The original request was not retried."
+                ) from None
+
+            # get_headers() reads the replacement token from .env.
+            # Retry exactly once.
+            response = request_func(
+                url,
+                headers=get_headers(),
+                params=payload,
+                timeout=30,
+            )
+
+        return handle_response(response)
+
+    except requests.RequestException as error:
+
+        raise RuntimeError(
+            f"Wrike task {operation} failed: {error}"
+        ) from error
 
 
 # --------------------------------------------------
@@ -166,35 +235,23 @@ def create_exception_task(
             "folder_id": folder_id,
         }
 
-    validate_configuration()
-
     url = (
         f"https://{API_HOST}/api/v4/"
         f"folders/{folder_id}/tasks"
     )
 
-    try:
+    task = send_write_request(
+        requests.post,
+        url,
+        payload,
+        "creation",
+    )
 
-        response = requests.post(
-            url,
-            headers=get_headers(),
-            params=payload,
-            timeout=30,
-        )
-
-        task = handle_response(response)
-
-        return {
-            "dry_run": False,
-            "operation": "create",
-            "task": task,
-        }
-
-    except requests.RequestException as error:
-
-        raise RuntimeError(
-            f"Wrike task creation failed: {error}"
-        ) from error
+    return {
+        "dry_run": False,
+        "operation": "create",
+        "task": task,
+    }
 
 
 # --------------------------------------------------
@@ -245,32 +302,20 @@ def update_exception_task(
             "task_id": task_id,
         }
 
-    validate_configuration()
-
     url = (
         f"https://{API_HOST}/api/v4/"
         f"tasks/{task_id}"
     )
 
-    try:
+    task = send_write_request(
+        requests.put,
+        url,
+        payload,
+        "update",
+    )
 
-        response = requests.put(
-            url,
-            headers=get_headers(),
-            params=payload,
-            timeout=30,
-        )
-
-        task = handle_response(response)
-
-        return {
-            "dry_run": False,
-            "operation": "update",
-            "task": task,
-        }
-
-    except requests.RequestException as error:
-
-        raise RuntimeError(
-            f"Wrike task update failed: {error}"
-        ) from error
+    return {
+        "dry_run": False,
+        "operation": "update",
+        "task": task,
+    }
